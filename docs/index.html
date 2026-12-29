@@ -37,6 +37,15 @@
     .power { width: 100%; background: #475569; margin-top: 12px; }
     .power.on { background: #ea580c; }
     .log { margin-top: 14px; font-size: 0.78rem; color: #94a3b8; min-height: 1.2em; }
+    
+    .uuid-row { display: flex; gap: 8px; margin-bottom: 14px; }
+    .uuid-row input {
+      flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px;
+      border: 1px solid #334155; background: #0f172a; color: #f8fafc;
+      font-family: monospace; font-size: 0.78rem;
+    }
+    .uuid-row button { padding: 8px 12px; font-size: 0.8rem; }
+
   </style>
 </head>
 <body>
@@ -45,6 +54,11 @@
       <strong>HeaterPi</strong>
       <span id="connBadge" class="badge">Disconnected</span>
     </div>
+    <div class="uuid-row">
+      <input id="baseInput" type="text" placeholder="Base UUID (32 chars)" spellcheck="false" />
+    </div>
+
+
 
     <div id="curTemp" class="temp">--.-°C</div>
     <div class="sub">Mode: <span id="modeBadge" class="badge">OFF</span></div>
@@ -61,22 +75,28 @@
   </div>
 
   <script>
-    const DEFAULT_BASE = "00000000-0000-0000-0000-00000000"; // placeholder
+    const DEFAULT_BASE = "00000000-0000-0000-0000-00000000";
+    const STORAGE_KEY  = "heater_uuid_base";
 
-    function getUuidBase() {
+    function loadUuidBase() {
       const hashMatch = location.hash.match(/base=([0-9a-f-]{32})/i);
       if (hashMatch) {
-        localStorage.setItem("heater_uuid_base", hashMatch[1].toLowerCase());
+        localStorage.setItem(STORAGE_KEY, hashMatch[1].toLowerCase());
         history.replaceState(null, "", location.pathname + location.search);
       }
-      return localStorage.getItem("heater_uuid_base") || DEFAULT_BASE;
+      return localStorage.getItem(STORAGE_KEY) || "";
     }
 
-    const BASE      = getUuidBase();
-    const SVC_UUID  = `${BASE}0000`;
-    const CTRL_UUID = `${BASE}0001`;
-    const STAT_UUID = `${BASE}0002`;
-    const TIME_UUID = `${BASE}0003`;
+    const getBase = () => ($("baseInput").value.trim().toLowerCase() || DEFAULT_BASE);
+    const uuids = () => {
+      const b = getBase();
+      return {
+        svc:  `${b}0000`,
+        ctrl: `${b}0001`,
+        stat: `${b}0002`,
+        time: `${b}0003`,
+      };
+    };
     
     const MODES = ["OFF", "LOW", "MED", "HIGH"];
 
@@ -128,6 +148,7 @@
 
     async function connect() {
       try {
+        const { svc: SVC_UUID, ctrl: CTRL_UUID, stat: STAT_UUID, time: TIME_UUID } = uuids();
         logMsg("Scanning...");
         device = await navigator.bluetooth.requestDevice({
           filters: [{ services: [SVC_UUID] }]
@@ -140,11 +161,11 @@
 
         logMsg("Connecting...");
         const server = await device.gatt.connect();
-        const svc = await server.getPrimaryService(SVC_UUID);
+        const service = await server.getPrimaryService(SVC_UUID);
 
-        ctrlChar = await svc.getCharacteristic(CTRL_UUID);
-        statChar = await svc.getCharacteristic(STAT_UUID);
-        const timeChar = await svc.getCharacteristic(TIME_UUID);
+        ctrlChar = await service.getCharacteristic(CTRL_UUID);
+        statChar = await service.getCharacteristic(STAT_UUID);
+        const timeChar = await service.getCharacteristic(TIME_UUID);
 
         // 1. Sync Pi system clock
         const timeBuf = new ArrayBuffer(4);
@@ -177,6 +198,11 @@
     $("downBtn").onclick = () => { target = Math.max(10, target - 0.5); writeControl(); };
     $("upBtn").onclick   = () => { target = Math.min(28, target + 0.5); writeControl(); };
     $("powerBtn").onclick = () => { enabled = !enabled; writeControl(); };
+
+    $("baseInput").value = loadUuidBase();
+    $("baseInput").addEventListener("input", (e) => {
+      localStorage.setItem(STORAGE_KEY, e.target.value.trim().toLowerCase());
+    });
   </script>
 
 </body>
