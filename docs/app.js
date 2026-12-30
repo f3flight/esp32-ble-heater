@@ -201,6 +201,30 @@ async function connectGatt() {
   }
 }
 
+function waitForAdvertisement(dev, timeoutMs = 3000) {
+  if (!dev.watchAdvertisements) return Promise.resolve();
+  return new Promise((resolve) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => {
+      ac.abort();
+      resolve();
+    }, timeoutMs);
+    dev.addEventListener(
+      "advertisementreceived",
+      () => {
+        clearTimeout(timer);
+        ac.abort();
+        resolve();
+      },
+      { once: true, signal: ac.signal }
+    );
+    dev.watchAdvertisements({ signal: ac.signal }).catch(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 async function restoreSavedDevice() {
   if (device) {
     await connectGatt();
@@ -214,6 +238,8 @@ async function restoreSavedDevice() {
     if (!match) return false;
     device = match;
     bindDeviceEvents(device);
+    logMsg("Scanning for saved device...");
+    await waitForAdvertisement(device, 3000);
     await connectGatt();
     return Boolean(device?.gatt?.connected);
   } catch {
