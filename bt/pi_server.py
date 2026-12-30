@@ -171,7 +171,8 @@ class HeaterBLEServer:
             log.debug(f"Clock sync error: {e}")
 
     async def _run_async(self) -> None:
-        self._server = BlessServer(name="", loop=self._loop)
+        name = f"b{PI_UUID_BASE[:8]}"
+        self._server = BlessServer(name=name, loop=self._loop)
         self._server.read_request_func = self._on_read
         self._server.write_request_func = self._on_write
 
@@ -200,10 +201,9 @@ class HeaterBLEServer:
         )
 
         await self._server.start()
-        addr_path = Path("/sys/class/bluetooth/hci0/address")
-        mac = addr_path.read_text().strip().upper() if addr_path.exists() else "unknown"
-        log.info(f"BLE GATT server advertising on {mac}...")
+        log.info(f"BLE GATT server '{name}' advertising...")
         self._ready.set()
+
 
 
         while True:
