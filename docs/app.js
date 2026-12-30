@@ -3,11 +3,12 @@ const STORAGE_KEY  = "heater_uuid_base";
 const MODES = ["OFF", "LOW", "MED", "HIGH"];
 
 const $ = (id) => document.getElementById(id);
-let device, ctrlChar, statChar;
+let device, ctrlChar, statChar, timeChar;
 let enabled = false;
 let target = 21.0;
 let autoReconnect = false;
 let connecting = false;
+let heartbeatTimer = null;
 
 function loadUuidBase() {
   const hashMatch = location.hash.match(/base=([0-9a-f-]{32})/i);
@@ -34,6 +35,23 @@ if ("serviceWorker" in navigator) {
 }
 
 const logMsg = (msg) => { $("statusLog").textContent = msg; };
+
+function stopHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(async () => {
+    if (!timeChar || !device?.gatt?.connected || document.visibilityState !== "visible") return;
+    try {
+      await timeChar.writeValueWithResponse(new Uint8Array([0]));
+    } catch (_) {}
+  }, 4000);
+}
 
 function renderUI(connected) {
   $("connBadge").textContent = connected ? "Connected" : "Disconnected";
@@ -100,7 +118,7 @@ async function connectGatt() {
     logMsg(step);
     ctrlChar = await service.getCharacteristic(CTRL_UUID);
     statChar = await service.getCharacteristic(STAT_UUID);
-    const timeChar = await service.getCharacteristic(TIME_UUID);
+    timeChar = await service.getCharacteristic(TIME_UUID);
 
     step = "4. write time";
     logMsg(step);
@@ -123,6 +141,7 @@ async function connectGatt() {
     });
 
     autoReconnect = true;
+    startHeartbeat();
     renderUI(true);
     logMsg("Clock synced & ready.");
   } catch (err) {
@@ -140,7 +159,8 @@ async function connect() {
       filters: [{ services: [SVC_UUID] }]
     });
     device.addEventListener("gattserverdisconnected", () => {
-      ctrlChar = statChar = null;
+      stopHeartbeat();
+      ctrlChar = statChar = timeChar = null;
       renderUI(false);
       logMsg("Disconnected.");
     });
@@ -152,6 +172,7 @@ async function connect() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
+    stopHeartbeat();
     if (device?.gatt?.connected) {
       device.gatt.disconnect();
     }
@@ -165,6 +186,7 @@ document.addEventListener("visibilitychange", () => {
 $("connectBtn").onclick = () => {
   if (device?.gatt?.connected) {
     autoReconnect = false;
+    stopHeartbeat();
     device.gatt.disconnect();
   } else {
     connect();

@@ -56,11 +56,13 @@ class SensorMonitor:
         else:
             if not self._task or self._task.done():
                 self._last_tick = time.time()
+                self._step_physics()
                 self._wakeup.clear()
                 self._task = asyncio.create_task(self._run_loop())
             else:
                 self._wakeup.set()
             log.info(f"[SIM] Sensor monitoring mode -> {new_mode.value}")
+
 
     def _step_physics(self) -> None:
         now = time.time()

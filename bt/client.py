@@ -2,12 +2,14 @@
 
 import asyncio
 import atexit
+import logging
 from threading import Thread
 from bleak import BleakClient
 
 from .commands import CMD_OSC, CMD_FAN, CMD_LOW_HEAT, CMD_HIGH_HEAT, HeaterState
-
 from .local import CHAR_UUID, DEVICE_ADDRESS
+
+log = logging.getLogger(__name__)
 
 BLE_TIMEOUT = 10
 
@@ -43,9 +45,16 @@ class HeaterBLE:
         if self.client is None or not self.client.is_connected:
             self.client = BleakClient(self.address)
             await self.client.connect()
-        await self.client.write_gatt_char(CHAR_UUID, bytes([cmd, val]), response=True)
-        raw = await self.client.read_gatt_char(CHAR_UUID)
-        return HeaterState.unpack(raw)
+
+        for attempt in range(5):
+            await self.client.write_gatt_char(CHAR_UUID, bytes([cmd, val]), response=True)
+            raw = await self.client.read_gatt_char(CHAR_UUID)
+            if len(raw) >= 5:
+                return HeaterState.unpack(raw)
+            log.debug(f"ESP32 GATT state not ready ({len(raw)} bytes), retrying ({attempt + 1}/5)...")
+            await asyncio.sleep(0.25)
+
+        raise RuntimeError(f"ESP32 returned incomplete state ({len(raw)} bytes)")
 
     @property
     def is_heating(self) -> bool:
@@ -66,7 +75,6 @@ class HeaterBLE:
 
     def set_high_heat(self, dual: bool) -> None:
         self.send(CMD_HIGH_HEAT, int(bool(dual)))
-
 
     def close(self) -> None:
         if self.closed:

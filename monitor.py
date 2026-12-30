@@ -238,12 +238,14 @@ class SensorMonitor:
             log.info("Sensor monitoring stopped")
         else:
             self.init_hardware()
+            await self.poll_once()
             if not self._task or self._task.done():
                 self._wakeup.clear()
                 self._task = asyncio.create_task(self._run_loop())
             else:
                 self._wakeup.set()
             log.info(f"Sensor monitoring mode -> {new_mode.value}")
+
 
     async def _run_loop(self) -> None:
         loop = asyncio.get_running_loop()

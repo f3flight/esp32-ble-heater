@@ -11,7 +11,7 @@ from _csv import Writer
 
 from bt.client import HeaterBLE
 from bt.pi_server import HeaterBLEServer
-from monitor import MonitorMode, SensorMonitor
+from monitor_sim import MonitorMode, SensorMonitor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ class Controller:
     def __init__(self, target_temp: float = 21.0, start_enabled: bool = False):
         self.server = HeaterBLEServer(default_target=target_temp)
         self.server.set_control(start_enabled, target_temp)
+        self.server.start()
         self.ble = HeaterBLE()
         self.monitor = SensorMonitor(poll_interval=LOOP_INTERVAL, db_flush_interval=DB_FLUSH_INTERVAL)
         self.integral: float = 0.0
@@ -63,8 +64,11 @@ class Controller:
 
     def off(self) -> None:
         """Safe startup/shutdown: force zero heat and oscillation."""
-        self.ble.set_low_heat(0)
-        self.ble.set_osc(False)
+        try:
+            self.ble.set_low_heat(0)
+            self.ble.set_osc(False)
+        except Exception as e:
+            log.warning(f"ESP32 heater unreachable while turning off: {e}")
         self.integral = 0.0
         self._push_status("off", 0)
 
@@ -111,7 +115,6 @@ class Controller:
         return MonitorMode.STOPPED
 
     async def run(self) -> None:
-        self.server.start()
         write_header = not LOG_FILE.exists() or LOG_FILE.stat().st_size == 0
 
         try:
