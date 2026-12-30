@@ -29,8 +29,7 @@ function loadSavedDevice() {
 }
 
 function saveDeviceInfo(dev) {
-  const info = { id: dev.id, name: dev.name || "HeaterPi" };
-  localStorage.setItem(DEVICE_KEY, JSON.stringify(info));
+  localStorage.setItem(DEVICE_KEY, JSON.stringify({ id: dev.id }));
   renderSavedDevice();
 }
 
@@ -46,15 +45,9 @@ function clearSavedDevice() {
 }
 
 function renderSavedDevice() {
-  const saved = loadSavedDevice();
-  const name = device?.name || saved?.name;
-  if (name) {
-    $("deviceLabel").textContent = `Device: ${name}`;
-    $("forgetBtn").disabled = false;
-  } else {
-    $("deviceLabel").textContent = "Device: None";
-    $("forgetBtn").disabled = true;
-  }
+  const hasSaved = Boolean(device || loadSavedDevice());
+  $("deviceLabel").textContent = hasSaved ? "Device: Saved" : "Device: None";
+  $("forgetBtn").disabled = !hasSaved;
 }
 
 const getBase = () => ($("baseInput").value.trim().toLowerCase() || DEFAULT_BASE);

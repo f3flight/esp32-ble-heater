@@ -4,6 +4,7 @@ import struct
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from bless import (
@@ -33,8 +34,7 @@ CLIENT_TIMEOUT = 10.0
 
 
 class HeaterBLEServer:
-    def __init__(self, device_name: str = "HeaterPi", default_target: float = 21.0):
-        self.device_name = device_name
+    def __init__(self, default_target: float = 21.0):
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server: BlessServer | None = None
@@ -171,7 +171,7 @@ class HeaterBLEServer:
             log.debug(f"Clock sync error: {e}")
 
     async def _run_async(self) -> None:
-        self._server = BlessServer(name=self.device_name, loop=self._loop)
+        self._server = BlessServer(name="", loop=self._loop)
         self._server.read_request_func = self._on_read
         self._server.write_request_func = self._on_write
 
@@ -200,8 +200,11 @@ class HeaterBLEServer:
         )
 
         await self._server.start()
-        log.info(f"BLE GATT server '{self.device_name}' advertising...")
+        addr_path = Path("/sys/class/bluetooth/hci0/address")
+        mac = addr_path.read_text().strip().upper() if addr_path.exists() else "unknown"
+        log.info(f"BLE GATT server advertising on {mac}...")
         self._ready.set()
+
 
         while True:
             await asyncio.sleep(1)
