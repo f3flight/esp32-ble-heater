@@ -15,8 +15,14 @@
       <strong>HeaterPi</strong>
       <span id="connBadge" class="badge">Disconnected</span>
     </div>
+
     <div class="uuid-row">
       <input id="baseInput" type="text" placeholder="Base UUID (32 chars)" spellcheck="false" />
+    </div>
+
+    <div id="deviceRow" class="device-row hidden">
+      <span id="deviceLabel" class="device-label">No saved device</span>
+      <button id="forgetBtn" class="icon-btn" title="Forget saved device" aria-label="Forget saved device">×</button>
     </div>
 
     <div id="curTemp" class="temp">--.-°C</div>

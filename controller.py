@@ -77,14 +77,18 @@ class Controller:
         if mode == "off":
             self.off()
             return
-        if mode == "low":
-            self.ble.set_low_heat(value)
-            self.ble.set_fan(1)
-        elif mode in ("med", "high"):
-            high = mode == "high"
-            self.ble.set_high_heat(high)
-            self.ble.set_fan(3 if high else 2)
-        self.ble.set_osc(OSCILLATE)
+        try:
+            if mode == "low":
+                self.ble.set_low_heat(value)
+                self.ble.set_fan(1)
+            elif mode in ("med", "high"):
+                high = mode == "high"
+                self.ble.set_high_heat(high)
+                self.ble.set_fan(3 if high else 2)
+            self.ble.set_osc(OSCILLATE)
+        except Exception as e:
+            log.warning(f"Failed to send {mode}:{value} to ESP32 heater: {e}")
+
 
     def compute_output(self, error: float, dt: float) -> tuple[str, int, int]:
         """Compute (mode, value, assumed_watts) from temperature error (°C)."""

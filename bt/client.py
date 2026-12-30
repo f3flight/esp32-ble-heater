@@ -11,7 +11,7 @@ from .local import CHAR_UUID, DEVICE_ADDRESS
 
 log = logging.getLogger(__name__)
 
-BLE_TIMEOUT = 10
+BLE_TIMEOUT = 8.0
 
 
 class HeaterBLE:
@@ -21,6 +21,7 @@ class HeaterBLE:
         self.address = address
         self.client: BleakClient | None = None
         self.loop = asyncio.new_event_loop()
+        self._lock = asyncio.Lock()
         self.thread = Thread(target=self._run_loop, daemon=True)
         self.thread.start()
         self.closed = False
@@ -34,16 +35,29 @@ class HeaterBLE:
     def send(self, cmd: int, val: int) -> None:
         if self.closed:
             raise RuntimeError("HeaterBLE is closed")
-        future = asyncio.run_coroutine_threadsafe(self._write_and_read(cmd, val), self.loop)
+        future = asyncio.run_coroutine_threadsafe(self._locked_write_and_read(cmd, val), self.loop)
         try:
-            self.state = future.result(timeout=BLE_TIMEOUT)
+            self.state = future.result(timeout=BLE_TIMEOUT + 2.0)
         except Exception:
-            self.client = None
+            future.cancel()
             raise
+
+    async def _locked_write_and_read(self, cmd: int, val: int) -> HeaterState:
+        async with self._lock:
+            try:
+                return await asyncio.wait_for(self._write_and_read(cmd, val), timeout=BLE_TIMEOUT)
+            except Exception:
+                if self.client is not None:
+                    try:
+                        await self.client.disconnect()
+                    except Exception:
+                        pass
+                    self.client = None
+                raise
 
     async def _write_and_read(self, cmd: int, val: int) -> HeaterState:
         if self.client is None or not self.client.is_connected:
-            self.client = BleakClient(self.address)
+            self.client = BleakClient(self.address, timeout=BLE_TIMEOUT)
             await self.client.connect()
 
         for attempt in range(5):
