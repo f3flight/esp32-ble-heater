@@ -1,5 +1,6 @@
 const DEFAULT_BASE = "00000000-0000-0000-0000-00000000";
 const STORAGE_KEY  = "heater_uuid_base";
+const DEVICE_KEY   = "heater_saved_device";
 const MODES = ["OFF", "LOW", "MED", "HIGH"];
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,43 @@ function loadUuidBase() {
     history.replaceState(null, "", location.pathname + location.search);
   }
   return localStorage.getItem(STORAGE_KEY) || "";
+}
+
+function loadSavedDevice() {
+  try {
+    return JSON.parse(localStorage.getItem(DEVICE_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function saveDeviceInfo(dev) {
+  const info = { id: dev.id, name: dev.name || "HeaterPi" };
+  localStorage.setItem(DEVICE_KEY, JSON.stringify(info));
+  renderSavedDevice();
+}
+
+function clearSavedDevice() {
+  localStorage.removeItem(DEVICE_KEY);
+  autoReconnect = false;
+  if (device?.gatt?.connected) {
+    device.gatt.disconnect();
+  }
+  device = null;
+  renderSavedDevice();
+  logMsg("Saved device cleared.");
+}
+
+function renderSavedDevice() {
+  const saved = loadSavedDevice();
+  const name = device?.name || saved?.name;
+  if (name) {
+    $("deviceLabel").textContent = `Device: ${name}`;
+    $("forgetBtn").disabled = false;
+  } else {
+    $("deviceLabel").textContent = "Device: None";
+    $("forgetBtn").disabled = true;
+  }
 }
 
 const getBase = () => ($("baseInput").value.trim().toLowerCase() || DEFAULT_BASE);
@@ -101,6 +139,17 @@ async function writeControl() {
   renderUI(true);
 }
 
+function bindDeviceEvents(dev) {
+  if (dev._heaterBound) return;
+  dev._heaterBound = true;
+  dev.addEventListener("gattserverdisconnected", () => {
+    stopHeartbeat();
+    ctrlChar = statChar = timeChar = null;
+    renderUI(false);
+    logMsg("Disconnected.");
+  });
+}
+
 async function connectGatt() {
   if (!device || connecting) return;
   connecting = true;
@@ -140,6 +189,7 @@ async function connectGatt() {
       parseStatus(e.target.value);
     });
 
+    saveDeviceInfo(device);
     autoReconnect = true;
     startHeartbeat();
     renderUI(true);
@@ -151,19 +201,35 @@ async function connectGatt() {
   }
 }
 
+async function restoreSavedDevice() {
+  if (device) {
+    await connectGatt();
+    return Boolean(device?.gatt?.connected);
+  }
+  const saved = loadSavedDevice();
+  if (!saved || !navigator.bluetooth?.getDevices) return false;
+  try {
+    const permitted = await navigator.bluetooth.getDevices();
+    const match = permitted.find((d) => d.id === saved.id);
+    if (!match) return false;
+    device = match;
+    bindDeviceEvents(device);
+    await connectGatt();
+    return Boolean(device?.gatt?.connected);
+  } catch {
+    return false;
+  }
+}
+
 async function connect() {
+  if (await restoreSavedDevice()) return;
   try {
     const { svc: SVC_UUID } = uuids();
     logMsg("Scanning...");
     device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SVC_UUID] }]
     });
-    device.addEventListener("gattserverdisconnected", () => {
-      stopHeartbeat();
-      ctrlChar = statChar = timeChar = null;
-      renderUI(false);
-      logMsg("Disconnected.");
-    });
+    bindDeviceEvents(device);
     await connectGatt();
   } catch (err) {
     logMsg(`[scan] ${err.message || "Scan cancelled"}`);
@@ -192,11 +258,15 @@ $("connectBtn").onclick = () => {
     connect();
   }
 };
-$("downBtn").onclick = () => { target = Math.max(10, target - 0.5); writeControl(); };
-$("upBtn").onclick   = () => { target = Math.min(28, target + 0.5); writeControl(); };
-$("powerBtn").onclick = () => { enabled = !enabled; writeControl(); };
+$("forgetBtn").onclick = clearSavedDevice;
+$("downBtn").onclick   = () => { target = Math.max(10, target - 0.5); writeControl(); };
+$("upBtn").onclick     = () => { target = Math.min(28, target + 0.5); writeControl(); };
+$("powerBtn").onclick  = () => { enabled = !enabled; writeControl(); };
 
 $("baseInput").value = loadUuidBase();
 $("baseInput").addEventListener("input", (e) => {
   localStorage.setItem(STORAGE_KEY, e.target.value.trim().toLowerCase());
 });
+
+renderSavedDevice();
+restoreSavedDevice();
