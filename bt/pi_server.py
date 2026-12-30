@@ -103,11 +103,9 @@ class HeaterBLEServer:
         return bytearray()
 
     def _on_write(self, characteristic: BlessGATTCharacteristic, value: Any, **kwargs: Any) -> None:
-        print("Write hit")
         uuid = str(characteristic.uuid).lower()
         data = bytes(value)
         characteristic.value = bytearray(data)
-        print(f"{uuid=} {data=}")
 
         if uuid == CTRL_CHAR_UUID and len(data) == 2:
             enabled_raw, target_x2 = struct.unpack("<Bb", data)

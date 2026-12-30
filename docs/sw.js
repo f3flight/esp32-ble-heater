@@ -1,4 +1,4 @@
-const CACHE = "heaterpi-v5";
+const CACHE = "heaterpi-v6";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.png"];
 
 self.addEventListener("install", (e) => {

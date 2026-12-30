@@ -7,9 +7,8 @@ from bleak import BleakClient
 
 from .commands import CMD_OSC, CMD_FAN, CMD_LOW_HEAT, CMD_HIGH_HEAT, HeaterState
 
-from .constants import CHAR_UUID
+from .local import CHAR_UUID, DEVICE_ADDRESS
 
-DEVICE_ADDRESS = "E0:8C:FE:57:8B:8A"
 BLE_TIMEOUT = 10
 
 

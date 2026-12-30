@@ -147,8 +147,10 @@
     }
 
     async function connect() {
+      let step = "init";
       try {
         const { svc: SVC_UUID, ctrl: CTRL_UUID, stat: STAT_UUID, time: TIME_UUID } = uuids();
+        step = "scan";
         logMsg("Scanning...");
         device = await navigator.bluetooth.requestDevice({
           filters: [{ services: [SVC_UUID] }]
@@ -159,26 +161,35 @@
           logMsg("Disconnected.");
         });
 
-        logMsg("Connecting...");
+        step = "1. gatt.connect";
+        logMsg(step);
         const server = await device.gatt.connect();
+
+        step = "2. getPrimaryService";
+        logMsg(step);
         const service = await server.getPrimaryService(SVC_UUID);
 
+        step = "3. getCharacteristic";
+        logMsg(step);
         ctrlChar = await service.getCharacteristic(CTRL_UUID);
         statChar = await service.getCharacteristic(STAT_UUID);
         const timeChar = await service.getCharacteristic(TIME_UUID);
 
-        // 1. Sync Pi system clock
+        step = "4. write time";
+        logMsg(step);
         const timeBuf = new ArrayBuffer(4);
         new DataView(timeBuf).setUint32(0, Math.floor(Date.now() / 1000), true);
-        await timeChar.writeValueWithResponse(timeBuf);
+        await timeChar.writeValueWithoutResponse(timeBuf);
 
-        // 2. Read current control & status
+        step = "5. read ctrl/stat";
+        logMsg(step);
         const ctrlDv = await ctrlChar.readValue();
         enabled = Boolean(ctrlDv.getUint8(0));
         target = ctrlDv.getInt8(1) / 2.0;
         parseStatus(await statChar.readValue());
 
-        // 3. Subscribe to live status updates
+        step = "6. startNotifications";
+        logMsg(step);
         await statChar.startNotifications();
         statChar.addEventListener("characteristicvaluechanged", (e) => {
           parseStatus(e.target.value);
@@ -187,7 +198,7 @@
         renderUI(true);
         logMsg("Clock synced & ready.");
       } catch (err) {
-        logMsg(err.message || "Connection failed");
+        logMsg(`[${step}] ${err.message || "Connection failed"}`);
       }
     }
 
