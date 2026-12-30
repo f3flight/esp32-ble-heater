@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MAC="$(python -c 'from bt.client import DEVICE_ADDRESS; print(DEVICE_ADDRESS)')"
+MAC="$(python -c 'from bt.local import DEVICE_ADDRESS; print(DEVICE_ADDRESS)')"
 
 PTY="/tmp/ttyESP32"
 DEV="/dev/rfcomm9"

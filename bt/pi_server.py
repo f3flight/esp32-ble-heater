@@ -202,26 +202,25 @@ class HeaterBLEServer:
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             CTRL_CHAR_UUID,
-            GATTCharacteristicProperties.encrypt_authenticated_read
-            | GATTCharacteristicProperties.encrypt_authenticated_write,
+            GATTCharacteristicProperties.read | GATTCharacteristicProperties.write,
             self._pack_control_unlocked(),
-            GATTAttributePermissions.readable | GATTAttributePermissions.writeable,
+            GATTAttributePermissions.read_encryption_required | GATTAttributePermissions.write_encryption_required,
         )
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             STAT_CHAR_UUID,
-            GATTCharacteristicProperties.encrypt_authenticated_read
-            | GATTCharacteristicProperties.notify,
+            GATTCharacteristicProperties.read | GATTCharacteristicProperties.notify,
             self._pack_status_unlocked(),
-            GATTAttributePermissions.readable,
+            GATTAttributePermissions.read_encryption_required,
         )
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             TIME_CHAR_UUID,
-            GATTCharacteristicProperties.encrypt_authenticated_write,
+            GATTCharacteristicProperties.write,
             bytearray(4),
-            GATTAttributePermissions.writeable,
+            GATTAttributePermissions.write_encryption_required,
         )
+
 
         await self._server.start()
         await self._attach_connection_monitor()

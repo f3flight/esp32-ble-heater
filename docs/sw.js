@@ -1,5 +1,5 @@
-const CACHE = "heaterpi-v6";
-const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.png"];
+const CACHE = "heaterpi-v8";
+const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json", "./icon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));

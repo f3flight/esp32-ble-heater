@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from time import time
-from csv._csv import Writer  # pyrefly: ignore[missing-import]
+from _csv import Writer
 
 from bt.client import HeaterBLE
 from bt.pi_server import HeaterBLEServer
