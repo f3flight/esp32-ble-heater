@@ -1,2 +1,5 @@
+# These are all for Raspberry Pi side
+aiofiles
 bleak
 bless
+scd4x

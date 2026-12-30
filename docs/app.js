@@ -1,0 +1,180 @@
+const DEFAULT_BASE = "00000000-0000-0000-0000-00000000";
+const STORAGE_KEY  = "heater_uuid_base";
+const MODES = ["OFF", "LOW", "MED", "HIGH"];
+
+const $ = (id) => document.getElementById(id);
+let device, ctrlChar, statChar;
+let enabled = false;
+let target = 21.0;
+let autoReconnect = false;
+let connecting = false;
+
+function loadUuidBase() {
+  const hashMatch = location.hash.match(/base=([0-9a-f-]{32})/i);
+  if (hashMatch) {
+    localStorage.setItem(STORAGE_KEY, hashMatch[1].toLowerCase());
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  return localStorage.getItem(STORAGE_KEY) || "";
+}
+
+const getBase = () => ($("baseInput").value.trim().toLowerCase() || DEFAULT_BASE);
+const uuids = () => {
+  const b = getBase();
+  return {
+    svc:  `${b}0000`,
+    ctrl: `${b}0001`,
+    stat: `${b}0002`,
+    time: `${b}0003`,
+  };
+};
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+const logMsg = (msg) => { $("statusLog").textContent = msg; };
+
+function renderUI(connected) {
+  $("connBadge").textContent = connected ? "Connected" : "Disconnected";
+  $("connBadge").className = connected ? "badge ok" : "badge";
+  $("connectBtn").textContent = connected ? "Disconnect" : "Connect Bluetooth";
+  $("downBtn").disabled = !connected;
+  $("upBtn").disabled = !connected;
+  $("powerBtn").disabled = !connected;
+
+  $("targetVal").textContent = `${target.toFixed(1)}°C`;
+  $("powerBtn").textContent = enabled ? "Heater: ON" : "Heater: OFF";
+  $("powerBtn").className = enabled ? "power on" : "power";
+
+  if (!connected) {
+    $("curTemp").textContent = "--.-°C";
+    $("outTemp").textContent = "--.-°C";
+    $("rhVal").textContent = "--%";
+    $("modeBadge").textContent = "OFF";
+    $("modeBadge").className = "badge";
+  }
+}
+
+function parseStatus(dv) {
+  if (dv.byteLength < 7) return;
+  const indoorRaw = dv.getInt16(0, true);
+  const outdoorRaw = dv.getInt16(2, true);
+  const rhRaw = dv.getUint8(4);
+  const modeIdx = dv.getUint8(5);
+  const val = dv.getUint8(6);
+
+  $("curTemp").textContent = indoorRaw === -32768 ? "--.-°C" : `${(indoorRaw / 100).toFixed(1)}°C`;
+  $("outTemp").textContent = outdoorRaw === -32768 ? "--.-°C" : `${(outdoorRaw / 100).toFixed(1)}°C`;
+  $("rhVal").textContent = rhRaw === 255 ? "--%" : `${rhRaw}%`;
+
+  const label = modeIdx === 1 ? `LOW (${val}%)` : (MODES[modeIdx] || "OFF");
+  $("modeBadge").textContent = label;
+  $("modeBadge").className = modeIdx > 0 ? "badge heat" : "badge";
+}
+
+async function writeControl() {
+  if (!ctrlChar) return;
+  const buf = new ArrayBuffer(2);
+  const dv = new DataView(buf);
+  dv.setUint8(0, enabled ? 1 : 0);
+  dv.setInt8(1, Math.round(target * 2));
+  await ctrlChar.writeValueWithResponse(buf);
+  renderUI(true);
+}
+
+async function connectGatt() {
+  if (!device || connecting) return;
+  connecting = true;
+  let step = "1. gatt.connect";
+  try {
+    const { svc: SVC_UUID, ctrl: CTRL_UUID, stat: STAT_UUID, time: TIME_UUID } = uuids();
+    logMsg(step);
+    const server = await device.gatt.connect();
+
+    step = "2. getPrimaryService";
+    logMsg(step);
+    const service = await server.getPrimaryService(SVC_UUID);
+
+    step = "3. getCharacteristic";
+    logMsg(step);
+    ctrlChar = await service.getCharacteristic(CTRL_UUID);
+    statChar = await service.getCharacteristic(STAT_UUID);
+    const timeChar = await service.getCharacteristic(TIME_UUID);
+
+    step = "4. write time";
+    logMsg(step);
+    const timeBuf = new ArrayBuffer(4);
+    new DataView(timeBuf).setUint32(0, Math.floor(Date.now() / 1000), true);
+    await timeChar.writeValueWithResponse(timeBuf);
+
+    step = "5. read ctrl/stat";
+    logMsg(step);
+    const ctrlDv = await ctrlChar.readValue();
+    enabled = Boolean(ctrlDv.getUint8(0));
+    target = ctrlDv.getInt8(1) / 2.0;
+    parseStatus(await statChar.readValue());
+
+    step = "6. startNotifications";
+    logMsg(step);
+    await statChar.startNotifications();
+    statChar.addEventListener("characteristicvaluechanged", (e) => {
+      parseStatus(e.target.value);
+    });
+
+    autoReconnect = true;
+    renderUI(true);
+    logMsg("Clock synced & ready.");
+  } catch (err) {
+    logMsg(`[${step}] ${err.message || "Connection failed"}`);
+  } finally {
+    connecting = false;
+  }
+}
+
+async function connect() {
+  try {
+    const { svc: SVC_UUID } = uuids();
+    logMsg("Scanning...");
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SVC_UUID] }]
+    });
+    device.addEventListener("gattserverdisconnected", () => {
+      ctrlChar = statChar = null;
+      renderUI(false);
+      logMsg("Disconnected.");
+    });
+    await connectGatt();
+  } catch (err) {
+    logMsg(`[scan] ${err.message || "Scan cancelled"}`);
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    if (device?.gatt?.connected) {
+      device.gatt.disconnect();
+    }
+  } else if (document.visibilityState === "visible") {
+    if (autoReconnect && device && !device.gatt.connected) {
+      connectGatt();
+    }
+  }
+});
+
+$("connectBtn").onclick = () => {
+  if (device?.gatt?.connected) {
+    autoReconnect = false;
+    device.gatt.disconnect();
+  } else {
+    connect();
+  }
+};
+$("downBtn").onclick = () => { target = Math.max(10, target - 0.5); writeControl(); };
+$("upBtn").onclick   = () => { target = Math.min(28, target + 0.5); writeControl(); };
+$("powerBtn").onclick = () => { enabled = !enabled; writeControl(); };
+
+$("baseInput").value = loadUuidBase();
+$("baseInput").addEventListener("input", (e) => {
+  localStorage.setItem(STORAGE_KEY, e.target.value.trim().toLowerCase());
+});

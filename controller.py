@@ -1,23 +1,29 @@
 #!/usr/bin/env -S python
 
+import asyncio
 import csv
 import logging
 import sys
 from datetime import datetime
 from pathlib import Path
-from time import sleep, time
+from time import time
+from csv._csv import Writer  # pyrefly: ignore[missing-import]
 
 from bt.client import HeaterBLE
 from bt.pi_server import HeaterBLEServer
-import monitor_sim as monitor
+from monitor import MonitorMode, SensorMonitor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 LOG_FILE = Path("heater_log.csv")
-SENSOR = "Cargo, C"
-LOOP_INTERVAL = 2
-MAX_LAG = 60
+INDOOR_SENSOR = "Cargo, C"
+OUTDOOR_SENSOR = "Outdoors, C"
+HUMIDITY_SENSOR = "Humidity, %H"
+
+LOOP_INTERVAL = 2.0
+DB_FLUSH_INTERVAL = 30
+MAX_LAG = 60.0
 OSCILLATE = False
 
 # PI controller tuning for 550W SSR modulation (0..100% duty)
@@ -36,17 +42,31 @@ class Controller:
         self.server = HeaterBLEServer(default_target=target_temp)
         self.server.set_control(start_enabled, target_temp)
         self.ble = HeaterBLE()
+        self.monitor = SensorMonitor(poll_interval=LOOP_INTERVAL, db_flush_interval=DB_FLUSH_INTERVAL)
         self.integral: float = 0.0
-        self.last_temp: float = 0.0
         self.last_timestamp: float | None = None
         self.off()
+
+    def _latest_readings(self) -> tuple[float | None, float | None, float | None]:
+        indoor = self.monitor.latest_value(INDOOR_SENSOR)
+        outdoor = self.monitor.latest_value(OUTDOOR_SENSOR)
+        rh = self.monitor.latest_value(HUMIDITY_SENSOR)
+        return (
+            indoor[1] if indoor else None,
+            outdoor[1] if outdoor else None,
+            rh[1] if rh else None,
+        )
+
+    def _push_status(self, mode: str, value: int) -> None:
+        indoor, outdoor, rh = self._latest_readings()
+        self.server.update_status(indoor, mode, value, outdoor_temp=outdoor, humidity=rh)
 
     def off(self) -> None:
         """Safe startup/shutdown: force zero heat and oscillation."""
         self.ble.set_low_heat(0)
         self.ble.set_osc(False)
         self.integral = 0.0
-        self.server.update_status(self.last_temp, "off", 0)
+        self._push_status("off", 0)
 
     def apply_output(self, mode: str, value: int) -> None:
         """Send desired heater commands over BLE."""
@@ -83,7 +103,14 @@ class Controller:
 
         return ("low", duty, round(PTC1_WATTS * duty / 100)) if duty > 0 else ("off", 0, 0)
 
-    def run(self) -> None:
+    def _desired_monitor_mode(self) -> MonitorMode:
+        if self.server.enabled:
+            return MonitorMode.RECORDING
+        if self.server.is_connected:
+            return MonitorMode.LIVE
+        return MonitorMode.STOPPED
+
+    async def run(self) -> None:
         self.server.start()
         write_header = not LOG_FILE.exists() or LOG_FILE.stat().st_size == 0
 
@@ -94,27 +121,34 @@ class Controller:
                     writer.writerow(["timestamp", "temp", "target", "error", "integral", "mode", "value", "assumed_watts"])
 
                 while True:
-                    self._step(writer, f)
-                    sleep(LOOP_INTERVAL)
-        except (KeyboardInterrupt, SystemExit):
+                    await self._step(writer, f)
+                    await asyncio.sleep(LOOP_INTERVAL)
+        except (KeyboardInterrupt, asyncio.CancelledError):
             log.info("Shutting down and exiting")
         finally:
             try:
                 self.off()
             except Exception:
                 log.exception("Failed to shut down outputs cleanly!")
+            await self.monitor.set_mode(MonitorMode.STOPPED)
 
-    def _step(self, writer: csv.writer, log_file) -> None:
-        ts, temp = monitor.latest_value(SENSOR)
-        self.last_temp = temp
+    async def _step(self, writer: Writer, log_file) -> None:
+        desired_mode = self._desired_monitor_mode()
+        if self.monitor.mode != desired_mode:
+            await self.monitor.set_mode(desired_mode)
 
         if not self.server.enabled:
             if self.ble.is_heating:
                 self.off()
             else:
-                self.server.update_status(temp, "off", 0)
+                self._push_status("off", 0)
             return
 
+        reading = self.monitor.latest_value(INDOOR_SENSOR)
+        if reading is None:
+            return
+
+        ts, temp = reading
         if ts == self.last_timestamp:
             return
 
@@ -123,7 +157,7 @@ class Controller:
                 self.off()
                 log.warning("No fresh sensor reading! Shutting down.")
             else:
-                self.server.update_status(temp, "off", 0)
+                self._push_status("off", 0)
             return
 
         dt = (ts - self.last_timestamp) if self.last_timestamp else LOOP_INTERVAL
@@ -134,7 +168,7 @@ class Controller:
         mode, val, watts = self.compute_output(error, dt)
 
         self.apply_output(mode, val)
-        self.server.update_status(temp, mode, val)
+        self._push_status(mode, val)
 
         writer.writerow([round(ts, 1), round(temp, 2), target, round(error, 3), round(self.integral, 2), mode, val, watts])
         log_file.flush()
@@ -142,7 +176,9 @@ class Controller:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1]:
-        Controller(target_temp=float(sys.argv[1]), start_enabled=True).run()
-    else:
-        Controller().run()
+    target = float(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else 21.0
+    enabled = len(sys.argv) > 1 and bool(sys.argv[1])
+    try:
+        asyncio.run(Controller(target_temp=target, start_enabled=enabled).run())
+    except KeyboardInterrupt:
+        pass

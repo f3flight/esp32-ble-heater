@@ -11,12 +11,11 @@ from bless import (
     GATTAttributePermissions,
     GATTCharacteristicProperties,
 )
+from dbus_next.message import Message
 
 from bt.local import PI_UUID_BASE
 
-
 log = logging.getLogger(__name__)
-
 
 SERVICE_UUID   = f"{PI_UUID_BASE}0000"
 CTRL_CHAR_UUID = f"{PI_UUID_BASE}0001"
@@ -38,15 +37,23 @@ class HeaterBLEServer:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server: BlessServer | None = None
         self._ready = threading.Event()
+        self._connected_devices: set[str] = set()
 
         # Control state (read/written by phone & controller)
         self._enabled: bool = False
         self._target_temp: float = default_target
 
         # Status state (updated by controller, read/notified to phone)
-        self._current_temp: float = 0.0
+        self._indoor_temp: float | None = None
+        self._outdoor_temp: float | None = None
+        self._humidity: float | None = None
         self._mode: int = 0
         self._value: int = 0
+
+    @property
+    def is_connected(self) -> bool:
+        with self._lock:
+            return len(self._connected_devices) > 0
 
     @property
     def enabled(self) -> bool:
@@ -63,10 +70,19 @@ class HeaterBLEServer:
             self._enabled = enabled
             self._target_temp = round(target_temp * 2) / 2  # snap to 0.5°C
 
-    def update_status(self, current_temp: float, mode_name: str, value: int = 0) -> None:
+    def update_status(
+        self,
+        indoor_temp: float | None,
+        mode_name: str,
+        value: int = 0,
+        outdoor_temp: float | None = None,
+        humidity: float | None = None,
+    ) -> None:
         mode_code = MODE_MAP.get(mode_name, 0)
         with self._lock:
-            self._current_temp = current_temp
+            self._indoor_temp = indoor_temp
+            self._outdoor_temp = outdoor_temp
+            self._humidity = humidity
             self._mode = mode_code
             self._value = value if mode_code == 1 else 0
             payload = self._pack_status_unlocked()
@@ -78,9 +94,17 @@ class HeaterBLEServer:
         target_x2 = max(-128, min(127, round(self._target_temp * 2)))
         return bytearray(struct.pack("<Bb", int(self._enabled), target_x2))
 
+    @staticmethod
+    def _encode_temp_x100(temp: float | None) -> int:
+        if temp is None:
+            return -32768
+        return max(-32767, min(32767, round(temp * 100)))
+
     def _pack_status_unlocked(self) -> bytearray:
-        temp_x100 = max(-32768, min(32767, round(self._current_temp * 100)))
-        return bytearray(struct.pack("<hBB", temp_x100, self._mode, self._value))
+        cargo_x100 = self._encode_temp_x100(self._indoor_temp)
+        outdoor_x100 = self._encode_temp_x100(self._outdoor_temp)
+        rh = 255 if self._humidity is None else max(0, min(100, round(self._humidity)))
+        return bytearray(struct.pack("<hhBBB", cargo_x100, outdoor_x100, rh, self._mode, self._value))
 
     def _notify_status(self, payload: bytearray) -> None:
         if not self._server:
@@ -120,7 +144,6 @@ class HeaterBLEServer:
 
     def _sync_system_time(self, epoch_sec: int) -> None:
         try:
-            # Non-interactive sudo; succeeds on Pi if NOPASSWD is set for date, safely logs on laptop
             res = subprocess.run(
                 ["sudo", "-n", "date", "-s", f"@{epoch_sec}"],
                 capture_output=True,
@@ -134,6 +157,41 @@ class HeaterBLEServer:
         except Exception as e:
             log.debug(f"Clock sync error: {e}")
 
+    def _on_dbus_message(self, msg: Message) -> None:
+        if (
+            msg.member == "PropertiesChanged"
+            and msg.interface == "org.freedesktop.DBus.Properties"
+            and msg.path
+            and msg.path.startswith("/org/bluez/")
+            and len(msg.body) >= 2
+            and msg.body[0] == "org.bluez.Device1"
+        ):
+            changed = msg.body[1]
+            if "Connected" in changed:
+                connected = bool(changed["Connected"].value)
+                with self._lock:
+                    if connected:
+                        self._connected_devices.add(msg.path)
+                    else:
+                        self._connected_devices.discard(msg.path)
+                log.info(f"BLE client {'connected' if connected else 'disconnected'}: {msg.path} (active={len(self._connected_devices)})")
+
+    async def _attach_connection_monitor(self) -> None:
+        if not self._server or not getattr(self._server, "bus", None):
+            return
+        bus = self._server.bus
+        bus.add_message_handler(self._on_dbus_message)
+        await bus.call(
+            Message(
+                destination="org.freedesktop.DBus",
+                path="/org/freedesktop/DBus",
+                interface="org.freedesktop.DBus",
+                member="AddMatch",
+                signature="s",
+                body=["type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"],
+            )
+        )
+
     async def _run_async(self) -> None:
         self._server = BlessServer(name=self.device_name, loop=self._loop)
         self._server.read_request_func = self._on_read
@@ -144,29 +202,29 @@ class HeaterBLEServer:
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             CTRL_CHAR_UUID,
-            GATTCharacteristicProperties.read
-            | GATTCharacteristicProperties.write
-            | GATTCharacteristicProperties.write_without_response,
+            GATTCharacteristicProperties.encrypt_authenticated_read
+            | GATTCharacteristicProperties.encrypt_authenticated_write,
             self._pack_control_unlocked(),
             GATTAttributePermissions.readable | GATTAttributePermissions.writeable,
         )
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             STAT_CHAR_UUID,
-            GATTCharacteristicProperties.read | GATTCharacteristicProperties.notify,
+            GATTCharacteristicProperties.encrypt_authenticated_read
+            | GATTCharacteristicProperties.notify,
             self._pack_status_unlocked(),
             GATTAttributePermissions.readable,
         )
         await self._server.add_new_characteristic(
             SERVICE_UUID,
             TIME_CHAR_UUID,
-            GATTCharacteristicProperties.write
-            | GATTCharacteristicProperties.write_without_response,
+            GATTCharacteristicProperties.encrypt_authenticated_write,
             bytearray(4),
             GATTAttributePermissions.writeable,
         )
 
         await self._server.start()
+        await self._attach_connection_monitor()
         log.info(f"BLE GATT server '{self.device_name}' advertising...")
         self._ready.set()
 
@@ -182,15 +240,3 @@ class HeaterBLEServer:
         t = threading.Thread(target=_thread_target, name="ble-gatt-server", daemon=True)
         t.start()
         self._ready.wait(timeout=5.0)
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    srv = HeaterBLEServer()
-    srv.start()
-    srv.update_status(19.45, "low", 40)
-    try:
-        while True:
-            threading.Event().wait(1)
-    except KeyboardInterrupt:
-        print("Stopped.")
