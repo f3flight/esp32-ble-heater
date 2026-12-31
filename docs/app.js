@@ -100,22 +100,25 @@ function renderUI(connected) {
     $("curTemp").textContent = "--.-°C";
     $("outTemp").textContent = "--.-°C";
     $("rhVal").textContent = "--%";
+    $("co2Val").textContent = "----";
     $("modeBadge").textContent = "OFF";
     $("modeBadge").className = "badge";
   }
 }
 
 function parseStatus(dv) {
-  if (dv.byteLength < 7) return;
+  if (dv.byteLength < 9) return;
   const indoorRaw = dv.getInt16(0, true);
   const outdoorRaw = dv.getInt16(2, true);
   const rhRaw = dv.getUint8(4);
-  const modeIdx = dv.getUint8(5);
-  const val = dv.getUint8(6);
+  const co2Raw = dv.getUint16(5, true);
+  const modeIdx = dv.getUint8(7);
+  const val = dv.getUint8(8);
 
   $("curTemp").textContent = indoorRaw === -32768 ? "--.-°C" : `${(indoorRaw / 100).toFixed(1)}°C`;
   $("outTemp").textContent = outdoorRaw === -32768 ? "--.-°C" : `${(outdoorRaw / 100).toFixed(1)}°C`;
   $("rhVal").textContent = rhRaw === 255 ? "--%" : `${rhRaw}%`;
+  $("co2Val").textContent = co2Raw === 65535 ? "----" : `${co2Raw}ppm`;
 
   const label = modeIdx === 1 ? `LOW (${val}%)` : (MODES[modeIdx] || "OFF");
   $("modeBadge").textContent = label;

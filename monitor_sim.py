@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+"""Fake sensor data for testing controller.py logic without all the setup at hand"""
+
 import asyncio
 import logging
 import math

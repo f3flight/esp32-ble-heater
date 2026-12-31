@@ -49,8 +49,10 @@ class HeaterBLEServer:
         self._indoor_temp: float | None = None
         self._outdoor_temp: float | None = None
         self._humidity: float | None = None
+        self._co2: float | None = None
         self._mode: int = 0
         self._value: int = 0
+
 
     @property
     def is_connected(self) -> bool:
@@ -83,12 +85,14 @@ class HeaterBLEServer:
         value: int = 0,
         outdoor_temp: float | None = None,
         humidity: float | None = None,
+        co2: float | None = None,
     ) -> None:
         mode_code = MODE_MAP.get(mode_name, 0)
         with self._lock:
             self._indoor_temp = indoor_temp
             self._outdoor_temp = outdoor_temp
             self._humidity = humidity
+            self._co2 = co2
             self._mode = mode_code
             self._value = value if mode_code == 1 else 0
             payload = self._pack_status_unlocked()
@@ -96,9 +100,14 @@ class HeaterBLEServer:
         if self._server and self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._notify_status, payload)
 
-    def _pack_control_unlocked(self) -> bytearray:
-        target_x2 = max(-128, min(127, round(self._target_temp * 2)))
-        return bytearray(struct.pack("<Bb", int(self._enabled), target_x2))
+
+    def _pack_status_unlocked(self) -> bytearray:
+        cargo_x100 = self._encode_temp_x100(self._indoor_temp)
+        outdoor_x100 = self._encode_temp_x100(self._outdoor_temp)
+        rh = 255 if self._humidity is None else max(0, min(100, round(self._humidity)))
+        co2 = 65535 if self._co2 is None else max(0, min(65534, round(self._co2)))
+        return bytearray(struct.pack("<hhBHBB", cargo_x100, outdoor_x100, rh, co2, self._mode, self._value))
+
 
     @staticmethod
     def _encode_temp_x100(temp: float | None) -> int:

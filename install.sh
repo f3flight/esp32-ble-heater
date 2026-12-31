@@ -11,22 +11,22 @@ if [[ "$TARGET_USER" == "root" ]]; then
     exit 1
 fi
 
-# 1. Locate uv (check standard PATH and ~/.local/bin)
-UV_PATH="$(sudo -u "$TARGET_USER" bash -lc 'command -v uv || true')"
-if [[ -z "$UV_PATH" && -x "$TARGET_HOME/.local/bin/uv" ]]; then
-    UV_PATH="$TARGET_HOME/.local/bin/uv"
-fi
+# # 1. Locate uv (check standard PATH and ~/.local/bin)
+# UV_PATH="$(sudo -u "$TARGET_USER" bash -lc 'command -v uv || true')"
+# if [[ -z "$UV_PATH" && -x "$TARGET_HOME/.local/bin/uv" ]]; then
+#     UV_PATH="$TARGET_HOME/.local/bin/uv"
+# fi
 
-if [[ -z "$UV_PATH" ]]; then
-    echo "Error: 'uv' not found for user $TARGET_USER."
-    echo "Install it first: curl -LsSf https://astral.sh | sh"
-    exit 1
-fi
+# if [[ -z "$UV_PATH" ]]; then
+#     echo "Error: 'uv' not found for user $TARGET_USER."
+#     echo "Install it first: curl -LsSf https://astral.sh | sh"
+#     exit 1
+# fi
 
 echo "==> Installing $SERVICE_NAME for user '$TARGET_USER' in $REPO_DIR"
 
-# 2. Create/sync virtual environment as the target user
-sudo -u "$TARGET_USER" "$UV_PATH" sync --directory "$REPO_DIR"
+# # 2. Create/sync virtual environment as the target user
+# sudo -u "$TARGET_USER" "$UV_PATH" sync --directory "$REPO_DIR"
 
 # 3. Ensure user is in the bluetooth group (needed for D-Bus / BlueZ GATT server)
 if getent group bluetooth >/dev/null; then
@@ -44,7 +44,7 @@ sed \
     -e "s|__USER__|${TARGET_USER}|g" \
     -e "s|__HOME__|${TARGET_HOME}|g" \
     -e "s|__WORKDIR__|${REPO_DIR}|g" \
-    -e "s|__UV_PATH__|${UV_PATH}|g" \
+    # -e "s|__UV_PATH__|${UV_PATH}|g" \
     "$REPO_DIR/heater.service" | sudo tee "/etc/systemd/system/${SERVICE_NAME}.service" >/dev/null
 
 # 6. Reload systemd, enable at boot, and start
