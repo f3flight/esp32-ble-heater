@@ -114,7 +114,8 @@ class HeaterBLEServer:
         cargo_x100 = self._encode_temp_x100(self._indoor_temp)
         outdoor_x100 = self._encode_temp_x100(self._outdoor_temp)
         rh = 255 if self._humidity is None else max(0, min(100, round(self._humidity)))
-        return bytearray(struct.pack("<hhBBB", cargo_x100, outdoor_x100, rh, self._mode, self._value))
+        co2 = 65535 if self._co2 is None else max(0, min(65534, round(self._co2)))
+        return bytearray(struct.pack("<hhBHBB", cargo_x100, outdoor_x100, rh, co2, self._mode, self._value))
 
     def _notify_status(self, payload: bytearray) -> None:
         if not self._server:
