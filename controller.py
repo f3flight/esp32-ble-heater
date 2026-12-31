@@ -28,9 +28,14 @@ MAX_LAG = 60.0
 OSCILLATE = False
 
 # PI controller tuning for 550W SSR modulation (0..100% duty)
-KP = 250.0             # % duty per °C of error
+KP = 150.0             # % duty per °C of error (down from 250 for smoother steps)
 KI = 0.60              # % duty per (°C * second)
+KD = 1500.0            # % duty per (°C / second) of cooling rate
+TEMP_TAU = 15.0        # seconds: smooths 0.0625°C DS18B20 quantization steps
+DERIV_TAU = 15.0       # seconds: additional derivative smoothing
+
 MIN_DUTY = 12          # ~66W floor to limit cold PTC inrush cycling
+
 MED_HEAT_ON = 0.45     # °C below target to engage 900W (PTC2)
 MED_HEAT_OFF = 0.20    # °C below target to drop back to 550W PWM
 HIGH_HEAT_ON = 0.75    # °C below target to engage 1450W (PTC1 + PTC2)
@@ -50,6 +55,10 @@ class Controller:
         self.integral: float = 0.0
         self.mode: str = "off"
         self.last_timestamp: float | None = None
+        self.temp_filt: float | None = None
+        self.prev_error: float | None = None
+        self.d_error_filt: float = 0.0
+
         self.off()
 
     def _latest_readings(self) -> tuple[float | None, float | None, float | None, float | None]:
@@ -77,8 +86,12 @@ class Controller:
         except Exception as e:
             log.warning(f"ESP32 heater unreachable while turning off: {e}")
         self.integral = 0.0
+        self.temp_filt = None
+        self.prev_error = None
+        self.d_error_filt = 0.0
         self.mode = "off"
         self._push_status("off", 0)
+
 
     def apply_output(self, mode: str, value: int) -> None:
         """Send desired heater commands over BLE."""
@@ -100,7 +113,13 @@ class Controller:
 
     def compute_output(self, error: float, dt: float) -> tuple[str, int, int]:
         """Compute (mode, value, assumed_watts) from temperature error (°C)."""
-        if error <= -0.2:
+        if self.prev_error is not None and dt > 0:
+            raw_d = (error - self.prev_error) / dt
+            alpha = dt / (DERIV_TAU + dt)
+            self.d_error_filt += alpha * (raw_d - self.d_error_filt)
+        self.prev_error = error
+
+        if error <= -0.25:
             self.integral = 0.0
             self.mode = "off"
             return ("off", 0, 0)
@@ -113,18 +132,21 @@ class Controller:
             self.mode = "med"
             return ("med", 0, PTC2_WATTS)
 
-        # Keep a floor on integral when dropping out of MED so LOW doesn't sag
         if self.mode in ("med", "high") and self.integral < 35.0:
             self.integral = 35.0
 
-        candidate_i = max(0.0, min(80.0, self.integral + KI * error * dt))
-        output = KP * error + candidate_i
+        effective_ki = KI * 2.5 if error < 0 else KI
+        candidate_i = max(0.0, min(100.0, self.integral + effective_ki * error * dt))
+        d_term = KD * self.d_error_filt
+        output = KP * error + candidate_i + d_term
+
         if 0.0 < output < 100.0:
             self.integral = candidate_i
 
         duty = round(max(0.0, min(100.0, output)))
         if 0 < duty < MIN_DUTY:
-            duty = MIN_DUTY if error > 0.05 else 0
+            # Allow early catch slightly above target if actively cooling
+            duty = MIN_DUTY if (error > 0.05 or (error > -0.10 and self.d_error_filt > 0.004)) else 0
 
         self.mode = "low" if duty > 0 else "off"
         return (self.mode, duty, round(PTC1_WATTS * duty / 100))
@@ -188,8 +210,14 @@ class Controller:
         dt = (ts - self.last_timestamp) if self.last_timestamp else LOOP_INTERVAL
         self.last_timestamp = ts
 
+        if self.temp_filt is None:
+            self.temp_filt = temp
+        else:
+            alpha = dt / (TEMP_TAU + dt)
+            self.temp_filt += alpha * (temp - self.temp_filt)
+
         target = self.server.target_temp
-        error = target - temp
+        error = target - self.temp_filt
         mode, val, watts = self.compute_output(error, dt)
 
         self.apply_output(mode, val)
@@ -197,7 +225,7 @@ class Controller:
 
         writer.writerow([round(ts, 1), round(temp, 2), target, round(error, 3), round(self.integral, 2), mode, val, watts])
         log_file.flush()
-        log.info(f"{datetime.fromtimestamp(ts)} | T={temp:.2f}°C (target={target:.1f}°C) | I={self.integral:.1f} -> {mode}:{val} (~{watts}W)")
+        log.info(f"{datetime.fromtimestamp(ts)} | T={temp:.2f}°C (filt={self.temp_filt:.2f}°C, target={target:.1f}°C) | I={self.integral:.1f} -> {mode}:{val} (~{watts}W)")
 
 
 if __name__ == "__main__":
