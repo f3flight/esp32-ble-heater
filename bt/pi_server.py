@@ -100,14 +100,9 @@ class HeaterBLEServer:
         if self._server and self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._notify_status, payload)
 
-
-    def _pack_status_unlocked(self) -> bytearray:
-        cargo_x100 = self._encode_temp_x100(self._indoor_temp)
-        outdoor_x100 = self._encode_temp_x100(self._outdoor_temp)
-        rh = 255 if self._humidity is None else max(0, min(100, round(self._humidity)))
-        co2 = 65535 if self._co2 is None else max(0, min(65534, round(self._co2)))
-        return bytearray(struct.pack("<hhBHBB", cargo_x100, outdoor_x100, rh, co2, self._mode, self._value))
-
+    def _pack_control_unlocked(self) -> bytearray:
+        target_x2 = max(-128, min(127, round(self._target_temp * 2)))
+        return bytearray(struct.pack("<Bb", int(self._enabled), target_x2))
 
     @staticmethod
     def _encode_temp_x100(temp: float | None) -> int:
@@ -211,8 +206,6 @@ class HeaterBLEServer:
         await self._server.start()
         log.info(f"BLE GATT server '{name}' advertising...")
         self._ready.set()
-
-
 
         while True:
             await asyncio.sleep(1)
