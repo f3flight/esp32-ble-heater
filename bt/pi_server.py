@@ -29,6 +29,8 @@ MODE_MAP = {
     "high": 3,
 }
 
+CMD_SHUTDOWN = 0xFF
+
 CLIENT_TIMEOUT = 10.0
 
 
@@ -162,6 +164,14 @@ class HeaterBLEServer:
 
         if uuid == CTRL_CHAR_UUID and len(data) == 3:
             enabled_raw, target_x2, fan_raw = struct.unpack("<BbB", data)
+
+            if enabled_raw == CMD_SHUTDOWN:
+                with self._lock:
+                    self._enabled = False  # Turns heater off during shutdown delay
+                log.warning("BLE shutdown command received. Powering off Pi in 1s...")
+                threading.Timer(1.0, self._shutdown_system).start()
+                return
+
             with self._lock:
                 self._enabled = bool(enabled_raw)
                 self._target_temp = target_x2 / 2.0
@@ -170,7 +180,6 @@ class HeaterBLEServer:
                     f"BLE Control update: enabled={self._enabled}, "
                     f"target={self._target_temp:.1f}°C, fan_override={self._fan_override}"
                 )
-
 
         elif uuid == TIME_CHAR_UUID and len(data) == 4:
             (epoch_sec,) = struct.unpack("<I", data)
@@ -190,6 +199,19 @@ class HeaterBLEServer:
                 log.debug(f"Clock sync skipped (no permission): {res.stderr.strip()}")
         except Exception as e:
             log.debug(f"Clock sync error: {e}")
+
+    def _shutdown_system(self) -> None:
+        try:
+            res = subprocess.run(
+                ["sudo", "-n", "poweroff"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if res.returncode != 0:
+                log.error(f"Shutdown failed (no permission): {res.stderr.strip()}")
+        except Exception as e:
+            log.error(f"Shutdown error: {e}")
 
     async def _run_async(self) -> None:
         name = f"b{PI_UUID_BASE[:8]}"

@@ -12,6 +12,8 @@ let actualFan = 0;   // 0=Off, 1..3=Running fan speed
 let autoReconnect = false;
 let connecting = false;
 let heartbeatTimer = null;
+const CMD_SHUTDOWN = 0xFF;
+let shutdownArmTimer = null;
 
 function loadUuidBase() {
   const hashMatch = location.hash.match(/base=([0-9a-f-]{32})/i);
@@ -86,6 +88,16 @@ function startHeartbeat() {
   }, 4000);
 }
 
+function resetShutdownBtn() {
+  if (shutdownArmTimer) {
+    clearTimeout(shutdownArmTimer);
+    shutdownArmTimer = null;
+  }
+  const btn = $("shutdownBtn");
+  btn.textContent = "Shutdown Pi";
+  btn.classList.remove("arming");
+}
+
 function renderUI(connected) {
   $("connBadge").textContent = connected ? "Connected" : "Disconnected";
   $("connBadge").className = connected ? "badge ok" : "badge";
@@ -93,6 +105,7 @@ function renderUI(connected) {
   $("downBtn").disabled = !connected;
   $("upBtn").disabled = !connected;
   $("powerBtn").disabled = !connected;
+  $("shutdownBtn").disabled = !connected;
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {
     const num = Number(btn.dataset.fan);
@@ -106,6 +119,7 @@ function renderUI(connected) {
   $("powerBtn").className = enabled ? "power on" : "power";
 
   if (!connected) {
+    resetShutdownBtn();
     actualFan = 0;
     $("curTemp").textContent = "--.-°C";
     $("outTemp").textContent = "--.-°C";
@@ -139,6 +153,31 @@ function parseStatus(dv) {
     const num = Number(btn.dataset.fan);
     btn.classList.toggle("running", num > 0 && num === actualFan);
   });
+}
+
+async function shutdownPi() {
+  if (!ctrlChar) return;
+  try {
+    const buf = new ArrayBuffer(3);
+    const dv = new DataView(buf);
+    dv.setUint8(0, CMD_SHUTDOWN);
+    dv.setInt8(1, 0);
+    dv.setUint8(2, 0);
+    await ctrlChar.writeValueWithResponse(buf);
+
+    autoReconnect = false;
+    stopHeartbeat();
+    resetShutdownBtn();
+    $("shutdownBtn").disabled = true;
+    logMsg("Shutting down Pi... Wait for green LED to stop blinking.");
+
+    if (device?.gatt?.connected) {
+      device.gatt.disconnect();
+    }
+  } catch (err) {
+    resetShutdownBtn();
+    logMsg(`Shutdown failed: ${err.message || "BLE write error"}`);
+  }
 }
 
 async function writeControl() {
@@ -314,6 +353,17 @@ document.querySelectorAll(".seg-btn").forEach((btn) => {
     writeControl();
   };
 });
+
+$("shutdownBtn").onclick = () => {
+  const btn = $("shutdownBtn");
+  if (!btn.classList.contains("arming")) {
+    btn.classList.add("arming");
+    btn.textContent = "Tap again to Shutdown Pi";
+    shutdownArmTimer = setTimeout(resetShutdownBtn, 4000);
+    return;
+  }
+  shutdownPi();
+};
 
 renderSavedDevice();
 restoreSavedDevice();

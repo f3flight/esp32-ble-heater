@@ -69,3 +69,13 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .seg-btn.running {
   box-shadow: 0 0 0 2px #22c55e, 0 0 10px rgba(34, 197, 94, 0.65);
 }
+
+.power { width: 100%; background: #475569; margin-top: 12px; }
+.power.on { background: #ea580c; }
+.danger {
+  width: 100%; margin-top: 10px; background: transparent;
+  border: 1px solid #ef4444; color: #f87171;
+}
+.danger.arming {
+  background: #dc2626; border-color: #dc2626; color: #f8fafc;
+}

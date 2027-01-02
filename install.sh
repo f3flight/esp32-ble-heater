@@ -35,16 +35,16 @@ fi
 
 # 4. Configure passwordless sudo for /usr/bin/date (used by BLE Time Sync)
 SUDOERS_FILE="/etc/sudoers.d/${SERVICE_NAME}-time-sync"
-echo "$TARGET_USER ALL=(ALL) NOPASSWD: /usr/bin/date" | sudo tee "$SUDOERS_FILE" >/dev/null
+echo "$TARGET_USER ALL=(ALL) NOPASSWD: /usr/bin/date, /usr/sbin/poweroff, /sbin/poweroff" | sudo tee "$SUDOERS_FILE" >/dev/null
 sudo chmod 0440 "$SUDOERS_FILE"
 sudo visudo -cf "$SUDOERS_FILE"
 
 # 5. Render and install the systemd unit
+    # -e "s|__UV_PATH__|${UV_PATH}|g" \
 sed \
     -e "s|__USER__|${TARGET_USER}|g" \
     -e "s|__HOME__|${TARGET_HOME}|g" \
     -e "s|__WORKDIR__|${REPO_DIR}|g" \
-    # -e "s|__UV_PATH__|${UV_PATH}|g" \
     "$REPO_DIR/heater.service" | sudo tee "/etc/systemd/system/${SERVICE_NAME}.service" >/dev/null
 
 # 6. Reload systemd, enable at boot, and start
