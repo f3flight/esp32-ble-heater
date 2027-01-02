@@ -44,6 +44,7 @@ class HeaterBLEServer:
         # Control state (read/written by phone & controller)
         self._enabled: bool = False
         self._target_temp: float = default_target
+        self._fan_override: int = 0  # 0=Auto, 1..3=Manual speed
 
         # Status state (updated by controller, read/notified to phone)
         self._indoor_temp: float | None = None
@@ -52,6 +53,7 @@ class HeaterBLEServer:
         self._co2: float | None = None
         self._mode: int = 0
         self._value: int = 0
+        self._actual_fan: int = 0
 
 
     @property
@@ -73,16 +75,23 @@ class HeaterBLEServer:
         with self._lock:
             return self._target_temp
 
-    def set_control(self, enabled: bool, target_temp: float) -> None:
+    @property
+    def fan_override(self) -> int:
+        with self._lock:
+            return self._fan_override
+
+    def set_control(self, enabled: bool, target_temp: float, fan_override: int = 0) -> None:
         with self._lock:
             self._enabled = enabled
-            self._target_temp = round(target_temp * 2) / 2  # snap to 0.5°C
+            self._target_temp = round(target_temp * 2) / 2
+            self._fan_override = max(0, min(3, fan_override))
 
     def update_status(
         self,
         indoor_temp: float | None,
         mode_name: str,
         value: int = 0,
+        actual_fan: int = 0,
         outdoor_temp: float | None = None,
         humidity: float | None = None,
         co2: float | None = None,
@@ -95,6 +104,7 @@ class HeaterBLEServer:
             self._co2 = co2
             self._mode = mode_code
             self._value = value if mode_code == 1 else 0
+            self._actual_fan = max(0, min(3, actual_fan))
             payload = self._pack_status_unlocked()
 
         if self._server and self._loop and self._loop.is_running():
@@ -102,7 +112,7 @@ class HeaterBLEServer:
 
     def _pack_control_unlocked(self) -> bytearray:
         target_x2 = max(-128, min(127, round(self._target_temp * 2)))
-        return bytearray(struct.pack("<Bb", int(self._enabled), target_x2))
+        return bytearray(struct.pack("<BbB", int(self._enabled), target_x2, self._fan_override))
 
     @staticmethod
     def _encode_temp_x100(temp: float | None) -> int:
@@ -115,7 +125,9 @@ class HeaterBLEServer:
         outdoor_x100 = self._encode_temp_x100(self._outdoor_temp)
         rh = 255 if self._humidity is None else max(0, min(100, round(self._humidity)))
         co2 = 65535 if self._co2 is None else max(0, min(65534, round(self._co2)))
-        return bytearray(struct.pack("<hhBHBB", cargo_x100, outdoor_x100, rh, co2, self._mode, self._value))
+        return bytearray(
+            struct.pack("<hhBHBBB", cargo_x100, outdoor_x100, rh, co2, self._mode, self._value, self._actual_fan)
+        )
 
     def _notify_status(self, payload: bytearray) -> None:
         if not self._server:
@@ -148,12 +160,17 @@ class HeaterBLEServer:
         data = bytes(value)
         characteristic.value = bytearray(data)
 
-        if uuid == CTRL_CHAR_UUID and len(data) == 2:
-            enabled_raw, target_x2 = struct.unpack("<Bb", data)
+        if uuid == CTRL_CHAR_UUID and len(data) == 3:
+            enabled_raw, target_x2, fan_raw = struct.unpack("<BbB", data)
             with self._lock:
                 self._enabled = bool(enabled_raw)
                 self._target_temp = target_x2 / 2.0
-                log.info(f"BLE Control update: enabled={self._enabled}, target={self._target_temp:.1f}°C")
+                self._fan_override = max(0, min(3, fan_raw))
+                log.info(
+                    f"BLE Control update: enabled={self._enabled}, "
+                    f"target={self._target_temp:.1f}°C, fan_override={self._fan_override}"
+                )
+
 
         elif uuid == TIME_CHAR_UUID and len(data) == 4:
             (epoch_sec,) = struct.unpack("<I", data)

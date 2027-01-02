@@ -74,8 +74,19 @@ class Controller:
         )
 
     def _push_status(self, mode: str, value: int) -> None:
+        if mode == "off" and self.ble.state and self.ble.state.fan > 0:
+            self.ble.poll_state()
         indoor, outdoor, rh, co2 = self._latest_readings()
-        self.server.update_status(indoor, mode, value, outdoor_temp=outdoor, humidity=rh, co2=co2)
+        actual_fan = self.ble.state.fan if self.ble.state else 0
+        self.server.update_status(
+            indoor,
+            mode,
+            value,
+            actual_fan=actual_fan,
+            outdoor_temp=outdoor,
+            humidity=rh,
+            co2=co2,
+        )
 
 
     def off(self) -> None:
@@ -92,24 +103,26 @@ class Controller:
         self.mode = "off"
         self._push_status("off", 0)
 
-
     def apply_output(self, mode: str, value: int) -> None:
         """Send desired heater commands over BLE."""
+        override = self.server.fan_override  # 0=Auto, 1..3=Forced speed
         try:
             if mode == "off":
-                self.ble.set_low_heat(0)
-                self.ble.set_osc(False)
+                if self.ble.is_heating:
+                    self.ble.set_low_heat(0)
+                    self.ble.set_osc(False)
             elif mode == "low":
                 self.ble.set_low_heat(value)
-                self.ble.set_fan(1)
+                self.ble.set_fan(override if override else 1)
                 self.ble.set_osc(OSCILLATE)
             elif mode in ("med", "high"):
                 high = mode == "high"
                 self.ble.set_high_heat(high)
-                self.ble.set_fan(3 if high else 2)
+                self.ble.set_fan(override if override else (3 if high else 2))
                 self.ble.set_osc(OSCILLATE)
         except Exception as e:
             log.warning(f"Failed to send {mode}:{value} to ESP32 heater: {e}")
+
 
     def compute_output(self, error: float, dt: float) -> tuple[str, int, int]:
         """Compute (mode, value, assumed_watts) from temperature error (°C)."""

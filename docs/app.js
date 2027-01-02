@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 let device, ctrlChar, statChar, timeChar;
 let enabled = false;
 let target = 21.0;
+let fanOverride = 0; // 0=Auto, 1..3=Speed
+let actualFan = 0;   // 0=Off, 1..3=Running fan speed
 let autoReconnect = false;
 let connecting = false;
 let heartbeatTimer = null;
@@ -92,11 +94,19 @@ function renderUI(connected) {
   $("upBtn").disabled = !connected;
   $("powerBtn").disabled = !connected;
 
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    const num = Number(btn.dataset.fan);
+    btn.disabled = !connected;
+    btn.classList.toggle("active", num === fanOverride);
+    btn.classList.toggle("running", connected && num > 0 && num === actualFan);
+  });
+
   $("targetVal").textContent = `${target.toFixed(1)}°C`;
   $("powerBtn").textContent = enabled ? "Heater: ON" : "Heater: OFF";
   $("powerBtn").className = enabled ? "power on" : "power";
 
   if (!connected) {
+    actualFan = 0;
     $("curTemp").textContent = "--.-°C";
     $("outTemp").textContent = "--.-°C";
     $("rhVal").textContent = "--%";
@@ -107,13 +117,14 @@ function renderUI(connected) {
 }
 
 function parseStatus(dv) {
-  if (dv.byteLength < 9) return;
+  if (dv.byteLength < 10) return;
   const indoorRaw = dv.getInt16(0, true);
   const outdoorRaw = dv.getInt16(2, true);
   const rhRaw = dv.getUint8(4);
   const co2Raw = dv.getUint16(5, true);
   const modeIdx = dv.getUint8(7);
   const val = dv.getUint8(8);
+  actualFan = dv.getUint8(9);
 
   $("curTemp").textContent = indoorRaw === -32768 ? "--.-°C" : `${(indoorRaw / 100).toFixed(1)}°C`;
   $("outTemp").textContent = outdoorRaw === -32768 ? "--.-°C" : `${(outdoorRaw / 100).toFixed(1)}°C`;
@@ -123,14 +134,20 @@ function parseStatus(dv) {
   const label = modeIdx === 1 ? `LOW (${val}%)` : (MODES[modeIdx] || "OFF");
   $("modeBadge").textContent = label;
   $("modeBadge").className = modeIdx > 0 ? "badge heat" : "badge";
+
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    const num = Number(btn.dataset.fan);
+    btn.classList.toggle("running", num > 0 && num === actualFan);
+  });
 }
 
 async function writeControl() {
   if (!ctrlChar) return;
-  const buf = new ArrayBuffer(2);
+  const buf = new ArrayBuffer(3);
   const dv = new DataView(buf);
   dv.setUint8(0, enabled ? 1 : 0);
   dv.setInt8(1, Math.round(target * 2));
+  dv.setUint8(2, fanOverride);
   await ctrlChar.writeValueWithResponse(buf);
   renderUI(true);
 }
@@ -176,6 +193,7 @@ async function connectGatt() {
     const ctrlDv = await ctrlChar.readValue();
     enabled = Boolean(ctrlDv.getUint8(0));
     target = ctrlDv.getInt8(1) / 2.0;
+    fanOverride = ctrlDv.getUint8(2);
     parseStatus(await statChar.readValue());
 
     step = "6. startNotifications";
@@ -288,6 +306,13 @@ $("powerBtn").onclick  = () => { enabled = !enabled; writeControl(); };
 $("baseInput").value = loadUuidBase();
 $("baseInput").addEventListener("input", (e) => {
   localStorage.setItem(STORAGE_KEY, e.target.value.trim().toLowerCase());
+});
+
+document.querySelectorAll(".seg-btn").forEach((btn) => {
+  btn.onclick = () => {
+    fanOverride = Number(btn.dataset.fan);
+    writeControl();
+  };
 });
 
 renderSavedDevice();

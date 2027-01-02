@@ -38,15 +38,14 @@ class HeaterBus:
     def set_ssr(self, on: bool) -> None:
         self._ssr.value(1 if on else 0)
 
-    def send_state(self, speed: int, ptc1: bool, ptc2: bool, osc: bool, ssr_on: bool) -> None:
+    def send_state(self, speed: int, ptc1: bool, ptc2: bool, osc: bool) -> None:
         self.override = True
         rpm = FAN_RPMS[speed]
         ptc_mask = (0x02 if ptc1 else 0x00) | (0x01 if ptc2 else 0x00)
         self._frame = self.build_frame(rpm, ptc_mask, osc)
-        self.set_ssr(ssr_on)
         self._uart.write(self._frame)
         if self._debug:
-            print(f"UART TX: {self._frame.hex(' ')} | SSR={'ON' if ssr_on else 'OFF'}")
+            print(f"UART TX: {self._frame.hex(' ')}")
 
     def forward_uart(self) -> None:
         if self._uart.any():
@@ -76,13 +75,12 @@ class HeaterController:
             ssr_pct=self._ssr_pct,
         ).pack()
 
-    def _sync(self, ssr_on: bool) -> None:
+    def _sync(self) -> None:
         self.bus.send_state(
             speed=self._fan_speed,
             ptc1=self._ptc1,
             ptc2=self._ptc2,
-            osc=self.oscillate and self._fan_speed > 0,
-            ssr_on=ssr_on,
+            osc=self.oscillate and self._fan_speed > 0
         )
 
     def _cancel_cooldown(self) -> None:
@@ -100,7 +98,7 @@ class HeaterController:
 
     def set_osc(self, on: bool) -> None:
         self.oscillate = on
-        self._sync(ssr_on=(self._ptc1 and self._ssr_pct == 100))
+        self._sync()
 
     def _default_cooldown(self) -> int:
         if self._ptc2:
@@ -122,10 +120,9 @@ class HeaterController:
                 self._cooldown_task = asyncio.create_task(self._cooldown(cooldown_s))
             else:
                 self._fan_speed = 0
-            self._sync(ssr_on=False)
         else:
             self._fan_speed = speed
-            self._sync(ssr_on=(self._ptc1 and self._ssr_pct == 100))
+        self._sync()
 
     def set_low_heat(self, percentage: int) -> None:
         """0-100% of 550W PTC1 via SSR PWM; 0 turns off heat + fan with cooldown."""
@@ -139,7 +136,7 @@ class HeaterController:
         self._ptc2 = False
         self._ssr_pct = pct
         self._ptc1 = True
-        self._sync(ssr_on=(pct == 100))
+        self._sync()
 
     def set_high_heat(self, dual: bool) -> None:
         """Run PTC2 (800W) alone or PTC1 + PTC2 (1350W) at full power."""
@@ -149,7 +146,7 @@ class HeaterController:
         self._ptc2 = True
         self._ptc1 = dual
         self._ssr_pct = 100 if dual else 0
-        self._sync(ssr_on=dual)
+        self._sync()
 
     def handle_ble_command(self, data: bytes) -> bytes | None:
         if len(data) < 2:
@@ -188,8 +185,10 @@ class HeaterController:
                     self.bus.set_ssr(False)
                     await asyncio.sleep((PWM_PERIOD_MS - on_ms) / 1000)
             else:
+                if self.bus.override:
+                    self.bus.set_ssr(self._ptc1 and self._ssr_pct == 100)
                 await asyncio.sleep(PWM_STEP_MS / 1000)
+
 
     async def run(self) -> None:
         await asyncio.gather(self._uart_loop(), self._pwm_loop())
-

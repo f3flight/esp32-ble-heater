@@ -41,6 +41,23 @@ class HeaterBLE:
         except Exception:
             future.cancel()
             raise
+    
+    def poll_state(self) -> None:
+        if self.closed:
+            return
+        future = asyncio.run_coroutine_threadsafe(self._locked_read(), self.loop)
+        try:
+            self.state = future.result(timeout=BLE_TIMEOUT + 2.0)
+        except Exception:
+            future.cancel()
+
+    async def _locked_read(self) -> HeaterState:
+        async with self._lock:
+            if self.client is None or not self.client.is_connected:
+                self.client = BleakClient(self.address, timeout=BLE_TIMEOUT)
+                await self.client.connect()
+            raw = await asyncio.wait_for(self.client.read_gatt_char(CHAR_UUID), timeout=BLE_TIMEOUT)
+            return HeaterState.unpack(raw)
 
     async def _locked_write_and_read(self, cmd: int, val: int) -> HeaterState:
         async with self._lock:
