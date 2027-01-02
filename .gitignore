@@ -228,3 +228,4 @@ pyrefly.toml
 bt/local.py
 
 heater_log.csv
+push.sh
