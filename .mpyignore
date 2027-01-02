@@ -1,6 +1,12 @@
 ble-serial.sh
 heater_log.csv
-push.py
+heater_log_plot.py
+heater.service
+install.sh
+monitor_sim.py
+monitor.py
+push.sh
+requirements.txt
 
 controller.py
 bt/client.py
@@ -8,12 +14,15 @@ bt/pi_server.py
 
 bt/local.example.py
 
+docs/
+
 README.md
 pyrefly.toml
 LICENSE
+
 
 .gitignore
 .vscode
 
 __pycache__
-
+.venv
