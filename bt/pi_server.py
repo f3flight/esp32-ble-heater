@@ -193,40 +193,57 @@ class HeaterBLEServer:
 
     async def _run_async(self) -> None:
         name = f"b{PI_UUID_BASE[:8]}"
-        self._server = BlessServer(name=name, loop=self._loop)
-        self._server.read_request_func = self._on_read
-        self._server.write_request_func = self._on_write
+        for attempt in range(5):
+            try:
+                self._server = BlessServer(name=name, loop=self._loop)
+                self._server.read_request_func = self._on_read
+                self._server.write_request_func = self._on_write
 
-        await self._server.add_new_service(SERVICE_UUID)
+                await self._server.add_new_service(SERVICE_UUID)
 
-        await self._server.add_new_characteristic(
-            SERVICE_UUID,
-            CTRL_CHAR_UUID,
-            GATTCharacteristicProperties.read | GATTCharacteristicProperties.write,
-            self._pack_control_unlocked(),
-            GATTAttributePermissions.read_encryption_required | GATTAttributePermissions.write_encryption_required,
-        )
-        await self._server.add_new_characteristic(
-            SERVICE_UUID,
-            STAT_CHAR_UUID,
-            GATTCharacteristicProperties.read | GATTCharacteristicProperties.notify,
-            self._pack_status_unlocked(),
-            GATTAttributePermissions.read_encryption_required,
-        )
-        await self._server.add_new_characteristic(
-            SERVICE_UUID,
-            TIME_CHAR_UUID,
-            GATTCharacteristicProperties.write,
-            bytearray(4),
-            GATTAttributePermissions.write_encryption_required,
-        )
+                await self._server.add_new_characteristic(
+                    SERVICE_UUID,
+                    CTRL_CHAR_UUID,
+                    GATTCharacteristicProperties.read | GATTCharacteristicProperties.write,
+                    self._pack_control_unlocked(),
+                    GATTAttributePermissions.read_encryption_required | GATTAttributePermissions.write_encryption_required,
+                )
+                await self._server.add_new_characteristic(
+                    SERVICE_UUID,
+                    STAT_CHAR_UUID,
+                    GATTCharacteristicProperties.read | GATTCharacteristicProperties.notify,
+                    self._pack_status_unlocked(),
+                    GATTAttributePermissions.read_encryption_required,
+                )
+                await self._server.add_new_characteristic(
+                    SERVICE_UUID,
+                    TIME_CHAR_UUID,
+                    GATTCharacteristicProperties.write,
+                    bytearray(4),
+                    GATTAttributePermissions.write_encryption_required,
+                )
 
-        await self._server.start()
-        log.info(f"BLE GATT server '{name}' advertising...")
-        self._ready.set()
+                await self._server.start()
+                log.info(f"BLE GATT server '{name}' advertising...")
+                self._ready.set()
+                break
+            except Exception as e:
+                log.warning(f"BLE start attempt {attempt + 1}/5 failed ({e}), retrying in 1s...")
+                await asyncio.sleep(1.0)
+        else:
+            log.error("BLE GATT server failed to start after 5 attempts")
+            return
 
         while True:
             await asyncio.sleep(1)
+
+    def stop(self) -> None:
+        if self._server and self._loop and self._loop.is_running():
+            fut = asyncio.run_coroutine_threadsafe(self._server.stop(), self._loop)
+            try:
+                fut.result(timeout=3.0)
+            except Exception:
+                pass
 
     def start(self) -> None:
         def _thread_target() -> None:

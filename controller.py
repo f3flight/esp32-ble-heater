@@ -190,6 +190,7 @@ class Controller:
                 self.off()
             except Exception:
                 log.exception("Failed to shut down outputs cleanly!")
+            self.server.stop()
             await self.monitor.set_mode(MonitorMode.STOPPED)
 
     async def _step(self, writer: Writer, log_file) -> None:
