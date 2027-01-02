@@ -168,8 +168,8 @@ class HeaterBLEServer:
             if enabled_raw == CMD_SHUTDOWN:
                 with self._lock:
                     self._enabled = False  # Turns heater off during shutdown delay
-                log.warning("BLE shutdown command received. Powering off Pi in 1s...")
-                threading.Timer(1.0, self._shutdown_system).start()
+                log.warning("BLE shutdown command received. Powering off Pi in 5s...")
+                threading.Timer(5.0, self._shutdown_system).start()
                 return
 
             with self._lock:
